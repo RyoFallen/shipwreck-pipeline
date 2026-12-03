@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Gizli bilgiler
+.env
+.env.*
+*.key
+
+# Modeller ve büyük medya
+models/
+*.safetensors
+*.gguf
+*.onnx
+*.bin
+*.ckpt
+
+# Üretilen çıktılar
+output/
+outputs/
+work/
+cache/
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.png
+*.jpg
+*.jpeg
+*.srt
+
+# Sistem
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

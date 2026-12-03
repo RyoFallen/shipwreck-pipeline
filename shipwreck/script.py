@@ -1,0 +1,131 @@
+"""Step 2: write the narration script (long + shorts) and fact-check it."""
+from __future__ import annotations
+
+import json
+import re
+
+from .common import Project, log, read_json
+from .llm import LLM
+
+WRITER_SYSTEM = """You are the head writer of a respected YouTube documentary channel about
+historical shipwrecks. Your narration is vivid, suspenseful and emotionally grounded, but
+strictly factual: every name, number and date must come from the fact sheet. Write for the ear:
+short-to-medium sentences, no lists, no stage directions, no emojis, no markdown except the
+section headings requested. Spell out numbers that a narrator would read aloud awkwardly."""
+
+LONG_PROMPT = """Write the full narration script for a documentary video about: {topic}
+
+FACT SHEET (JSON):
+{facts}
+
+Requirements:
+- Decide the length based on how rich the story is: between {min_w} and {max_w} words.
+- Structure with these markdown headings (exactly, each on its own line):
+  ## Hook
+  ## The Ship
+  ## The Voyage
+  ## The Disaster
+  ## Aftermath
+  ## Legacy
+- The Hook (60-120 words) opens in the most dramatic moment, then pulls back.
+- Weave in the human stories and key people. Mention disputed points honestly.
+- End with a reflective closing line. Do not ask viewers to like or subscribe.
+Return only the script."""
+
+SHORTS_PROMPT = """Write a YouTube Shorts narration (about {words} words, max 60 seconds) about: {topic}
+
+FACT SHEET (JSON):
+{facts}
+
+Open with a one-sentence hook that creates curiosity in the first 2 seconds. Tell the single most
+gripping part of the story. End with a punchy final line. No headings, no hashtags. Return only the narration."""
+
+CHECK_SYSTEM = """You are a strict fact-checker for a history channel."""
+
+CHECK_PROMPT = """Compare the SCRIPT against the SOURCES. List every claim in the script that is
+NOT supported by the sources, or contradicts them. For each, quote the script sentence, explain the
+problem and suggest a corrected sentence. If everything is supported, say "No issues found."
+
+SOURCES:
+{sources}
+
+SCRIPT:
+{script}"""
+
+
+REVISE_PROMPT = """Here is a documentary narration script and a fact-check report about it.
+Rewrite the script applying EVERY fix in the report: correct factual errors, remove or soften
+unsupported claims exactly as suggested. Keep everything else (structure, headings, tone, length)
+as close to the original as possible. Return only the full revised script.
+
+FACT-CHECK REPORT:
+{report}
+
+SCRIPT:
+{script}"""
+
+
+def words(text: str) -> int:
+    return len(re.findall(r"\b\w+\b", text))
+
+
+def run(project: Project, cfg: dict, force: bool = False) -> None:
+    facts = read_json(project.path("research", "facts.json"))
+    facts_s = json.dumps({k: v for k, v in facts.items() if k != "visual_bible"}, ensure_ascii=False, indent=1)
+    sc = cfg["script"]
+    llm = LLM(cfg)
+
+    long_p = project.path("script", "long.md")
+    if force or not long_p.exists():
+        log("script: uzun senaryo yazılıyor (LLM)")
+        text = llm.chat(WRITER_SYSTEM, LONG_PROMPT.format(
+            topic=project.topic, facts=facts_s, min_w=sc["min_words"], max_w=sc["max_words"]))
+        long_p.write_text(text.strip() + "\n", encoding="utf-8")
+        log(f"script: {words(text)} kelime (~{words(text) / 150:.1f} dk)")
+    else:
+        log("script: uzun senaryo zaten var, atlanıyor")
+
+    short_p = project.path("script", "shorts.md")
+    if force or not short_p.exists():
+        log("script: shorts senaryosu yazılıyor (LLM)")
+        text = llm.chat(WRITER_SYSTEM, SHORTS_PROMPT.format(
+            topic=project.topic, facts=facts_s, words=sc["shorts_words"]))
+        short_p.write_text(text.strip() + "\n", encoding="utf-8")
+
+    review_p = project.path("script", "factcheck.md")
+    if force or not review_p.exists():
+        log("script: doğruluk kontrolü (LLM)")
+        sources = project.path("research", "sources.md").read_text(encoding="utf-8")
+        sources = sources[: cfg["research"].get("max_source_chars", 40000)]
+        report = llm.chat(CHECK_SYSTEM, CHECK_PROMPT.format(
+            sources=sources, script=long_p.read_text(encoding="utf-8")), temperature=0.1)
+        review_p.write_text("# Fact-check report\n\n" + report + "\n", encoding="utf-8")
+        log(f"script: rapor -> {review_p}")
+
+    draft_p = project.path("script", "long_draft.md")
+    report = review_p.read_text(encoding="utf-8")
+    if cfg["script"].get("auto_revise", True) and not draft_p.exists() and "no issues found" not in report.lower():
+        log("script: rapordaki düzeltmeler senaryoya uygulanıyor (LLM)")
+        original = long_p.read_text(encoding="utf-8")
+        revised = llm.chat(WRITER_SYSTEM, REVISE_PROMPT.format(report=report, script=original), temperature=0.3)
+        draft_p.write_text(original, encoding="utf-8")
+        long_p.write_text(revised.strip() + "\n", encoding="utf-8")
+        log(f"script: düzeltilmiş senaryo -> {long_p} (ilk hali: {draft_p.name})")
+
+
+def narration_paragraphs(md: str) -> list[tuple[str, str]]:
+    """Return [(section, paragraph_text)] from a script markdown file."""
+    section, out = "Intro", []
+    for block in re.split(r"\n\s*\n", md):
+        block = block.strip()
+        if not block:
+            continue
+        lines = block.splitlines()
+        if lines[0].startswith("#"):
+            section = lines[0].lstrip("#").strip()
+            lines = lines[1:]
+        text = " ".join(l.strip() for l in lines if l.strip())
+        text = re.sub(r"[*_`]+", "", text)
+        if text:
+            out.append((section, text))
+    return out

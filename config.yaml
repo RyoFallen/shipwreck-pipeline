@@ -1,0 +1,68 @@
+# Shipwreck video pipeline ayarları
+projects_dir: projects
+
+llm:
+  # provider: claude_code -> Claude aboneliğin (Claude Code CLI üzerinden, kotandan düşer)
+  # provider: ollama      -> tamamen yerel ve ücretsiz (Qwen vb.)
+  provider: claude_code
+  claude_model: sonnet        # sonnet ya da opus
+  # Ollama ayarları (provider: ollama ise kullanılır). Model önce: ollama pull <model>
+  base_url: http://localhost:11434
+  model: qwen3:30b-a3b        # Daha hızlı ama daha zayıf: qwen3:8b
+  num_ctx: 16384
+  temperature: 0.7
+  think: false
+
+research:
+  language: en
+  max_source_chars: 40000     # LLM'e gönderilecek toplam kaynak metni sınırı
+  extra_urls: []              # Ek kaynak sayfaları (düz metin olarak çekilir)
+
+script:
+  # Uzunluk hikayeye bağlı; LLM bu aralıkta kendisi karar verir.
+  min_words: 1200             # ~8 dk (150 kelime/dk)
+  max_words: 3000             # ~20 dk
+  shorts_words: 140           # ~55 sn
+  auto_revise: true           # doğruluk raporundaki düzeltmeleri senaryoya otomatik uygula
+
+storyboard:
+  words_per_scene: 40         # ~15 sn sahne başına
+  style: >-
+    flat 2D illustration, simple shapes, muted maritime color palette,
+    soft grain texture, storybook animation style, cinematic composition
+  negative: >-
+    text, letters, watermark, logo, signature, modern objects, blurry,
+    deformed, extra limbs, photo, photorealistic
+
+tts:
+  engine: kokoro
+  model_path: models/kokoro/kokoro-v1.0.onnx
+  voices_path: models/kokoro/voices-v1.0.bin
+  voice: am_michael           # alternatifler: bm_george, am_adam, bm_lewis, af_heart
+  speed: 0.95
+  sentence_pause: 0.35        # cümleler arası sessizlik (sn)
+  scene_pause: 0.6            # sahneler arası sessizlik (sn)
+
+images:
+  # engine: sdcpp (stable-diffusion.cpp, Vulkan) ya da placeholder (test için düz renkli kartlar)
+  engine: sdcpp
+  sd_binary: tools/sd/sd.exe
+  # SDXL varsayılanı. Z-Image ya da başka model için args'ı değiştir (README'ye bak).
+  args: ["-m", "models/sd/sdxl.safetensors", "--steps", "25", "--cfg-scale", "6",
+         "--sampling-method", "dpm++2m", "--vae-tiling"]
+  long:   {width: 1344, height: 768}
+  shorts: {width: 768, height: 1344}
+  seed: 42
+
+video:
+  fps: 30
+  long_size: [1920, 1080]
+  shorts_size: [1080, 1920]
+  codec: auto                 # auto: h264_amf varsa onu, yoksa libx264
+  crf: 20
+  zoom: 1.12                  # Ken Burns yakınlaştırma miktarı
+  crossfade: 0.5
+  burn_subtitles_long: false  # uzun videoda altyazı .srt olarak ayrı yüklenir
+  burn_subtitles_shorts: true
+  music: null                 # örn: assets/music/dark_ambient.mp3 (telifsiz)
+  music_volume: 0.12
