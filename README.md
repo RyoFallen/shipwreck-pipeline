@@ -1,71 +1,71 @@
 # Shipwreck Video Pipeline
 
-Gemi kazası belgeselleri için yerel ve ücretsiz otomasyon: **araştırma → senaryo → doğruluk kontrolü → sahne planı → seslendirme → görseller → altyazı → montaj → YouTube metni**. Hem uzun video (16:9) hem Shorts (9:16) üretir. Yükleme yapmaz.
+Local, free automation for shipwreck documentaries: **research → script → fact-check → storyboard → narration → images → subtitles → editing → YouTube metadata**. It produces both a long-form video (16:9) and a Shorts video (9:16). It does not upload anything.
 
-Hepsi senin bilgisayarında çalışır (RX 7600 8 GB için ayarlandı):
+Everything runs on your own computer (tuned for an RX 7600 8 GB):
 
-| Adım | Araç | Donanım |
+| Step | Tool | Hardware |
 |---|---|---|
-| Araştırma | Wikipedia API (+ istersen ek linkler) | internet |
-| Senaryo, sahne promptları, YouTube metni | Claude (aboneliğin, Claude Code ile) ya da Ollama + Qwen3 | bulut / GPU + RAM |
-| Görsel | stable-diffusion.cpp (Vulkan) + SDXL | GPU |
-| Ses | Kokoro (ONNX) | CPU |
-| Montaj | FFmpeg | CPU / AMD encoder |
+| Research | Wikipedia API (+ optional extra links) | internet |
+| Script, scene prompts, YouTube text | Claude (your subscription, via Claude Code) or Ollama + Qwen3 | cloud / GPU + RAM |
+| Images | stable-diffusion.cpp (Vulkan) + SDXL | GPU |
+| Voice | Kokoro (ONNX) | CPU |
+| Editing | FFmpeg | CPU / AMD encoder |
 
 ---
 
-## Kurulum (Windows)
+## Setup (Windows)
 
-PowerShell'de sırayla:
+In PowerShell, in order:
 
-### 1. Python, FFmpeg ve senaryo yazarı (Claude ya da Ollama)
+### 1. Python, FFmpeg and a script writer (Claude or Ollama)
 ```powershell
 winget install Python.Python.3.12
 winget install Gyan.FFmpeg
 ```
 
-**Seçenek A: Claude aboneliğinle (varsayılan, en iyi senaryo kalitesi)**
+**Option A: With your Claude subscription (default, best script quality)**
 ```powershell
 irm https://claude.ai/install.ps1 | iex
-claude          # bir kez açıp aboneliğinle giriş yap, sonra /exit
+claude          # open it once, sign in with your subscription, then /exit
 ```
-`config.yaml` içinde `llm.provider: claude_code` zaten ayarlı. Pipeline Claude Code'u arka planda çağırır; kullanım abonelik kotandan düşer (video başına birkaç istek). `claude_model: opus` ile daha güçlü modeli seçebilirsin.
+`llm.provider: claude_code` is already set in `config.yaml`. The pipeline calls Claude Code in the background; usage counts against your subscription quota (a few requests per video). Set `claude_model: opus` to use the stronger model.
 
-**Seçenek B: Tamamen yerel ve ücretsiz (Ollama + Qwen)**
-`config.yaml` içinde `llm.provider: ollama` yap, sonra:
+**Option B: Fully local and free (Ollama + Qwen)**
+Set `llm.provider: ollama` in `config.yaml`, then:
 ```powershell
 winget install Ollama.Ollama
 ```
-Terminali kapatıp aç, sonra:
+Close and reopen the terminal, then:
 ```powershell
-ollama pull qwen3:30b-a3b     # ~18 GB (önerilen, 32 GB RAM ile çalışır)
-# çok yavaş kalırsa: ollama pull qwen3:8b  ve config'te model: qwen3:8b
+ollama pull qwen3:30b-a3b     # ~18 GB (recommended, works with 32 GB RAM)
+# if it is too slow: ollama pull qwen3:8b  and set model: qwen3:8b in the config
 ```
-Ollama Windows'ta RX 7600'ü ROCm ile kullanabiliyor. Bir model çalışırken `ollama ps` ile GPU kullandığını kontrol et. CPU görünüyorsa Ollama'yı `OLLAMA_VULKAN=1` ortam değişkeniyle başlatmayı dene. Hangi modeli kullanacağını `config.yaml` içindeki `llm.model` belirler.
+On Windows, Ollama can use the RX 7600 through ROCm. While a model is running, check with `ollama ps` that it is using the GPU. If it shows CPU, try starting Ollama with the `OLLAMA_VULKAN=1` environment variable. The model used is set by `llm.model` in `config.yaml`.
 
-### 2. Python ortamı
-Bu klasörde:
+### 2. Python environment
+In this folder:
 ```powershell
 py -3.12 -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 3. Kokoro ses modeli (~350 MB)
-`models\kokoro\` klasörüne indir:
+### 3. Kokoro voice model (~350 MB)
+Download into the `models\kokoro\` folder:
 - https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
 - https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
 
 ### 4. stable-diffusion.cpp (Vulkan)
-1. https://github.com/leejet/stable-diffusion.cpp/releases adresinden en son sürümün **`win-vulkan-x64`** zip dosyasını indir.
-2. `tools\sd\` klasörüne çıkar. İçindeki çalıştırılabilir dosyanın adı `sd.exe` ya da `sd-cli.exe` olabilir; `config.yaml` içindeki `images.sd_binary` satırını buna göre ayarla.
+1. Download the **`win-vulkan-x64`** zip of the latest release from https://github.com/leejet/stable-diffusion.cpp/releases.
+2. Extract it into the `tools\sd\` folder. The executable inside may be named `sd.exe` or `sd-cli.exe`; set the `images.sd_binary` line in `config.yaml` to match.
 
-### 5. Görsel modeli
-Başlangıç için SDXL (8 GB'a rahat sığar, ticari kullanıma izin veren OpenRAIL++ lisansı):
-- `sd_xl_base_1.0.safetensors` dosyasını Hugging Face'teki `stabilityai/stable-diffusion-xl-base-1.0` sayfasından indir, `models\sd\sdxl.safetensors` olarak kaydet.
-- Daha tutarlı çizgi/flat stil için Civitai'deki SDXL tabanlı illüstrasyon modelleri de kullanılabilir. **Lisansında ticari kullanıma izin verildiğini kontrol et.**
+### 5. Image model
+To start, SDXL (fits comfortably in 8 GB, OpenRAIL++ license that allows commercial use):
+- Download `sd_xl_base_1.0.safetensors` from the `stabilityai/stable-diffusion-xl-base-1.0` page on Hugging Face and save it as `models\sd\sdxl.safetensors`.
+- For a more consistent line/flat style, SDXL-based illustration models from Civitai also work. **Check that their license allows commercial use.**
 
-**Z-Image Turbo** (daha kaliteli, Apache 2.0) denemek istersen GGUF sürümünü indirip `images.args` satırını sd.cpp'nin `docs/z_image.md` sayfasındaki örneğe göre değiştir. Örnek (bayrak adları sürüme göre değişebilir):
+To try **Z-Image Turbo** (higher quality, Apache 2.0), download its GGUF version and change the `images.args` line following the example in sd.cpp's `docs/z_image.md`. Example (flag names may change between versions):
 ```yaml
 args: ["--diffusion-model", "models/sd/z_image_turbo-Q4_K.gguf", "--vae", "models/sd/ae.safetensors",
        "--llm", "models/sd/Qwen3-4B-Q4_K_M.gguf", "--cfg-scale", "1.0", "--steps", "8",
@@ -74,75 +74,75 @@ args: ["--diffusion-model", "models/sd/z_image_turbo-Q4_K.gguf", "--vae", "model
 
 ---
 
-## Kullanım
+## Usage
 
 ```powershell
 .venv\Scripts\activate
 
-# 1) Araştırma + senaryo, sonra dur ve kontrol et
+# 1) Research + script, then stop and review
 python -m shipwreck run "SS Andrea Doria" --until script
 ```
-`projects\ss-andrea-doria\script\` altında:
-- `long.md`: uzun video senaryosu (düzenleyebilirsin)
-- `shorts.md`: Shorts senaryosu
-- `factcheck.md`: kaynaklarla uyuşmayan iddiaların listesi. **Mutlaka oku**, yerel modeller hata yapabilir.
+Under `projects\ss-andrea-doria\script\`:
+- `long.md`: long-form video script (you can edit it)
+- `shorts.md`: Shorts script
+- `factcheck.md`: list of claims that don't match the sources. **Always read it**; local models make mistakes.
 
 ```powershell
-# 2) Sahne planını çıkar, promptları kontrol et
+# 2) Build the storyboard and review the prompts
 python -m shipwreck run "SS Andrea Doria" --from storyboard --until storyboard
-#    -> projects\ss-andrea-doria\storyboard\long.json (promptları elle düzenleyebilirsin)
+#    -> projects\ss-andrea-doria\storyboard\long.json (you can edit the prompts by hand)
 
-# 3) Gerisini çalıştır: ses, görseller, altyazı, montaj, YouTube metni
+# 3) Run the rest: voice, images, subtitles, editing, YouTube text
 python -m shipwreck run "SS Andrea Doria" --from tts
 ```
 
-Çıktılar `projects\ss-andrea-doria\output\` altında:
+Outputs go to `projects\ss-andrea-doria\output\`:
 - `ss-andrea-doria_long.mp4`, `ss-andrea-doria_shorts.mp4`
-- `youtube.md`: başlık önerileri, açıklama, bölüm zaman damgaları, kaynaklar, etiketler
-- `thumbnail_base.png`: thumbnail için en dramatik sahne
-- `subtitles\long.srt`: YouTube'a ayrı yüklemek için altyazı
+- `youtube.md`: title ideas, description, chapter timestamps, sources, tags
+- `thumbnail_base.png`: the most dramatic scene, as a thumbnail base
+- `subtitles\long.srt`: subtitles to upload to YouTube separately
 
-### Sık kullanılanlar
+### Common commands
 ```powershell
-# Beğenmediğin sahnelerin görselini yeniden üret (sonra assemble'ı tekrar çalıştır)
+# Regenerate images for scenes you don't like (then re-run assemble)
 python -m shipwreck step images "SS Andrea Doria" --variant long --scenes 3 7 --force
 python -m shipwreck step assemble "SS Andrea Doria" --variant long
 
-# Sadece uzun videoyu üret
+# Produce only the long-form video
 python -m shipwreck run "SS Andrea Doria" --variant long
 
-# Senaryoyu düzenledikten sonra ses ve sonrasını yeniden üret
+# After editing the script, regenerate voice and everything after it
 python -m shipwreck run "SS Andrea Doria" --from storyboard --force
 ```
-Her adım çıktısını dosyaya yazar ve zaten varsa atlar; `--force` ile yeniden üretir.
+Each step writes its output to a file and is skipped if that file already exists; `--force` regenerates it.
 
-### GPU olmadan hızlı deneme
-`config.yaml` içinde `images.engine: placeholder` yaparsan görseller yerine basit test kartları kullanılır. Böylece ses ve montaj zincirini birkaç dakikada deneyebilirsin.
+### Quick test without a GPU
+Set `images.engine: placeholder` in `config.yaml` to use simple test cards instead of generated images. That way you can test the voice and editing chain in a few minutes.
 
 ---
 
-## Ayarlar (`config.yaml`)
-- `script.min_words / max_words`: video uzunluk aralığı (LLM hikayeye göre seçer, 150 kelime ≈ 1 dk)
-- `storyboard.style`: tüm görsellere eklenen stil (kanalın görsel kimliği)
-- `tts.voice`: `am_michael`, `bm_george`, `am_adam`, `bm_lewis`... Kokoro ses listesine bakarak deneyebilirsin
-- `video.music`: telifsiz arka plan müziği dosyası (konuşma sırasında otomatik kısılır)
-- `video.burn_subtitles_*`: altyazıyı videoya göm
-- `research.extra_urls`: Wikipedia dışında ek kaynak sayfaları
+## Settings (`config.yaml`)
+- `script.min_words / max_words`: video length range (the LLM picks based on the story; 150 words ≈ 1 min)
+- `storyboard.style`: style appended to every image prompt (the channel's visual identity)
+- `tts.voice`: `am_michael`, `bm_george`, `am_adam`, `bm_lewis`... try others from the Kokoro voice list
+- `video.music`: royalty-free background music file (automatically ducked during narration)
+- `video.burn_subtitles_*`: burn subtitles into the video
+- `research.extra_urls`: extra source pages besides Wikipedia
 
-## Klasör yapısı
+## Folder structure
 ```
-projects/<konu>/
-  research/  facts.json, sources.md
-  script/    long.md, shorts.md, factcheck.md
+projects/<topic>/
+  research/   facts.json, sources.md
+  script/     long.md, shorts.md, factcheck.md
   storyboard/ long.json, shorts.json
-  audio/     sahne wav'ları, narration.wav, timing.json
-  images/    sahne görselleri
-  subtitles/ .srt
-  build/     ara klipler
-  output/    final videolar, youtube.md, thumbnail_base.png
+  audio/      per-scene wavs, narration.wav, timing.json
+  images/     scene images
+  subtitles/  .srt
+  build/      intermediate clips
+  output/     final videos, youtube.md, thumbnail_base.png
 ```
 
-## Bilinen sınırlar / sonraki adımlar
-- Aynı geminin sahneler arasında birebir aynı görünmesi garanti değil (stil ve "visual bible" ile yaklaştırılıyor). İleride referans görselli düzenleme modeli eklenebilir.
-- Parallax, dalga/sis efekt katmanları, rota haritası animasyonu ve klon ses (Chatterbox) henüz yok.
-- Wikipedia tek başına yetersiz kalırsa `research.extra_urls` ile kaynak ekle.
+## Known limitations / next steps
+- The same ship is not guaranteed to look identical across scenes (style and a "visual bible" keep it close). A reference-image editing model could be added later.
+- Parallax, wave/fog effect layers, route map animation and voice cloning (Chatterbox) are not implemented yet.
+- If Wikipedia alone is not enough, add sources with `research.extra_urls`.

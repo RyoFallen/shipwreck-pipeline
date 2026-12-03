@@ -37,3 +37,7 @@ cache/
 Thumbs.db
 .vscode/
 .idea/
+
+# Generated projects and local tools
+projects/
+tools/
