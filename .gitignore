@@ -11,7 +11,9 @@ venv/
 *.key
 
 # Modeller ve büyük medya
-models/
+models/**
+!models/**/
+!models/**/.keep
 *.safetensors
 *.gguf
 *.onnx
@@ -40,4 +42,8 @@ Thumbs.db
 
 # Generated projects and local tools
 projects/
-tools/
+tools/**
+!tools/**/
+!tools/**/.keep
+assets/music/*
+!assets/music/.keep
