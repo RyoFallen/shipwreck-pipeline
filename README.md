@@ -1,5 +1,7 @@
 # Shipwreck Video Pipeline
 
+Two formats: shipwreck documentaries (below) and [research-backed tier list videos](#tier-list-videos-research-backed).
+
 Local, free automation for shipwreck documentaries: **research → script → fact-check → storyboard → narration → images → subtitles → editing → YouTube metadata**. It produces both a long-form video (16:9) and a Shorts video (9:16). It does not upload anything.
 
 Everything runs on your own computer (tuned for an RX 7600 8 GB):
@@ -118,6 +120,48 @@ Each step writes its output to a file and is skipped if that file already exists
 
 ### Quick test without a GPU
 Set `images.engine: placeholder` in `config.yaml` to use simple test cards instead of generated images. That way you can test the voice and editing chain in a few minutes.
+
+---
+
+## Tier list videos (research-backed)
+
+A second format for science-based tier lists, e.g. "Lean bulk methods" or "Fat loss supplements". The pipeline picks the items, finds studies on each one, ranks them, writes a light, funny script, and draws the tier board itself. **No GPU needed** for the visuals.
+
+```
+plan items -> PubMed + Semantic Scholar -> findings from abstracts -> tiers -> script -> fact-check
+-> scenes -> drawn cards and tier board -> voice -> subtitles -> video -> YouTube text with references
+```
+
+```powershell
+# 1) Research and ranking, then stop and review
+python -m shipwreck run "Lean bulk methods" --format tierlist --until tiers
+```
+Check these in `projects\lean-bulk-methods\`:
+- `research\plan.json`: the items and their PubMed queries. Edit it and run `research --force` to redo the search.
+- `research\items.json`: the studies found for each item and the findings pulled from their abstracts
+- `tiers\tiers.json`: every item's tier, reason and supporting PMIDs. **Move items or rewrite reasons here**, then continue.
+
+```powershell
+# 2) Script + fact-check, then stop and read it
+python -m shipwreck run "Lean bulk methods" --from script --until script
+# 3) The rest (the format is remembered, no --format needed)
+python -m shipwreck run "Lean bulk methods" --from storyboard
+```
+
+How it stays honest:
+- Findings come **only from PubMed abstracts**, each tied to a PMID. Items with no relevant research go to a separate "Not enough evidence" row instead of being guessed.
+- Hard rule: an item can't sit above its evidence (`tierlist.min_level`; by default S needs a systematic review or meta-analysis, A needs an RCT).
+- The fact-checker compares the script against the abstracts and the tier decisions, and auto-revises it like the documentary format does.
+- `youtube.md` lists every study (authors, year, title, journal, PMID, DOI) plus a not-medical-advice note.
+- Limit: abstracts only, since most full texts are paywalled. Read `factcheck.md` and skim the key studies before you publish.
+
+What the video shows: a title card, an "up next" card for each item, citation cards for its studies (design, title, authors, journal, year, finding, PMID), then the item's card dropping into its row on the board. Intro, recap and outro show the board. The Shorts video covers one item (`tierlist.shorts_item`).
+
+Make it yours in `config.yaml` under `tierlist:`: tier names and colors, fonts, background, channel name, reveal order (best item last by default), sponsor slot (`sponsor.enabled` + `sponsor.text`), and `overrides` for a different voice, pacing or crossfade for this format only (default voice `af_heart`, slightly faster).
+
+Optional keys: `ncbi_api_key` (free, raises PubMed from 3 to 10 requests/s) and `s2_api_key` (Semantic Scholar).
+
+Smoke test (fake LLM and PubMed, real FFmpeg): `pip install pytest` then `pytest -q tests`.
 
 ---
 
