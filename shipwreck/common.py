@@ -28,21 +28,36 @@ def resolve(p: str | Path) -> Path:
     return p if p.is_absolute() else ROOT / p
 
 
+def deep_merge(base: dict, over: dict) -> dict:
+    """Return a copy of base with over merged in (nested dicts merged, other values replaced)."""
+    out = dict(base)
+    for k, v in (over or {}).items():
+        out[k] = deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+FORMATS = ("documentary", "tierlist")
+
+
 @dataclass
 class Project:
     topic: str
     dir: Path
+    format: str = "documentary"
 
     @classmethod
-    def open(cls, topic: str, cfg: dict) -> "Project":
+    def open(cls, topic: str, cfg: dict, fmt: str | None = None) -> "Project":
+        """fmt=None keeps the format stored in project.json (documentary for old projects)."""
         d = resolve(cfg.get("projects_dir", "projects")) / slugify(topic)
         d.mkdir(parents=True, exist_ok=True)
-        meta = d / "project.json"
-        if meta.exists():
-            topic = json.loads(meta.read_text(encoding="utf-8"))["topic"]
-        else:
-            meta.write_text(json.dumps({"topic": topic}, indent=2), encoding="utf-8")
-        return cls(topic, d)
+        meta_p = d / "project.json"
+        meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.exists() else {"topic": topic}
+        if fmt and meta.get("format") and meta["format"] != fmt:
+            raise SystemExit(f"Bu proje '{meta['format']}' formatında oluşturulmuş: {d}. "
+                             f"--format {fmt} için konuyu farklı yaz ya da klasörü sil.")
+        meta["format"] = fmt or meta.get("format") or "documentary"
+        meta_p.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+        return cls(meta["topic"], d, meta["format"])
 
     def path(self, *parts: str) -> Path:
         p = self.dir.joinpath(*parts)

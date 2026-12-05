@@ -41,7 +41,23 @@ def motion_expr(motion: str, zoom: float, n: int) -> tuple[str, str, str]:
         return f"{zoom}", f"(iw-iw/zoom)*{p}", cy
     if motion == "pan_left":
         return f"{zoom}", f"(iw-iw/zoom)*(1-{p})", cy
+    if motion == "static":
+        return "1", "0", "0"
     return f"1+({zoom}-1)*{p}", cx, cy  # zoom_in
+
+
+def anim_clip(spec: dict, folder, out, length: float, W: int, H: int, fps: int) -> None:
+    """A card overlay sliding into place over a still base image (tier list 'drop' scenes)."""
+    n = max(1, round(length * fps))
+    d = max(0.05, float(spec.get("duration", 0.6)))
+    x, y, y0 = int(spec["x"]), int(spec["y"]), int(spec.get("y0", -200))
+    ease = f"{y0}+({y}-({y0}))*(1-pow(1-min(t/{d},1),3))"
+    fc = (f"[0:v]scale={W}:{H},setsar=1[b];"
+          f"[b][1:v]overlay=x={x}:y='{ease}':eval=frame,format=yuv420p[v]")
+    ffmpeg("-loop", "1", "-framerate", str(fps), "-i", str(folder / spec["base"]),
+           "-loop", "1", "-framerate", str(fps), "-i", str(folder / spec["overlay"]),
+           "-filter_complex", fc, "-map", "[v]", "-frames:v", str(n), "-c:v", "libx264", "-preset", "veryfast",
+           "-crf", "16", "-r", str(fps), str(out))
 
 
 def scene_clip(img, out, length: float, motion: str, W: int, H: int, fps: int, zoom: float) -> None:
@@ -62,6 +78,7 @@ def run(project: Project, cfg: dict, variant: str = "long", force: bool = False)
     sb = read_json(project.path("storyboard", f"{variant}.json"))
     timing = read_json(project.path("audio", variant, "timing.json"))
     motions = {s["id"]: s.get("motion", "zoom_in") for s in sb["scenes"]}
+    zooms = {s["id"]: float(s.get("zoom", zoom)) for s in sb["scenes"]}
     scenes = timing["scenes"]
 
     # 1) per-scene clips (cached; delete a clip or its image changes to re-render)
@@ -73,8 +90,13 @@ def run(project: Project, cfg: dict, variant: str = "long", force: bool = False)
             raise SystemExit(f"Görsel eksik: {img}. Önce images adımını çalıştır.")
         clip = project.path("build", variant, f"clip_{sc['id']:03d}.mp4")
         length = sc["duration"] + (cf if i < len(scenes) - 1 else 0)
+        anim = img.with_name(f"scene_{sc['id']:03d}_anim.json")
         if force or not clip.exists() or clip.stat().st_mtime < img.stat().st_mtime:
-            scene_clip(img, clip, length, motions.get(sc["id"], "zoom_in"), W, H, fps, zoom)
+            if anim.exists():
+                anim_clip(read_json(anim), img.parent, clip, length, W, H, fps)
+            else:
+                scene_clip(img, clip, length, motions.get(sc["id"], "zoom_in"), W, H, fps,
+                           zooms.get(sc["id"], zoom))
         clips.append(clip)
 
     # 2) crossfade chain

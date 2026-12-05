@@ -66,3 +66,66 @@ video:
   burn_subtitles_shorts: true
   music: null                 # örn: assets/music/dark_ambient.mp3 (telifsiz)
   music_volume: 0.12
+
+# ------------------------------------------------------------------------------------------
+# Tier list format (python -m shipwreck run "<topic>" --format tierlist)
+# Research-backed tier lists: PubMed + Semantic Scholar -> tiers -> script -> drawn visuals.
+# ------------------------------------------------------------------------------------------
+tierlist:
+  min_items: 6
+  max_items: 10
+  extra_items: []             # items you always want ranked, e.g. ["Creatine", "Dirty bulk"]
+  min_words: 1300             # ~9 min
+  max_words: 2000             # ~13 min
+  reveal_order: worst_first   # worst_first (best item last), best_first, or plan (as researched)
+  shorts_item: auto           # auto = best-ranked item, or an exact item name
+
+  research:
+    papers_per_item: 6
+    min_year: 2000            # ignore older studies (null to keep all)
+    max_abstract_chars: 14000 # abstracts sent to the LLM per item
+    max_factcheck_chars: 60000
+    semantic_scholar: true    # citation counts + open-access links (free, best effort)
+    s2_api_key: null          # optional, raises Semantic Scholar rate limits
+    ncbi_api_key: null        # optional, raises PubMed limit from 3 to 10 requests/s
+    ncbi_email: null          # optional, NCBI asks heavy users for a contact address
+
+  # Best to worst. Rename and recolor freely: this is your channel's look.
+  tiers:
+    - {label: S, color: "#f25f5c"}
+    - {label: A, color: "#ff9f43"}
+    - {label: B, color: "#ffd166"}
+    - {label: C, color: "#06d6a0"}
+    - {label: D, color: "#4cc9f0"}
+    - {label: F, color: "#9b5de5"}
+  # Items with no relevant research go here instead of being guessed
+  unproven: {label: "?", title: "Not enough evidence", color: "#5c6270"}
+  # Minimum evidence level for a tier (5 meta-analysis, 4 systematic review, 3 RCT,
+  # 2 other trial, 1 observational/review). Items above their evidence get moved down.
+  min_level: {S: 4, A: 3, B: 2}
+
+  sponsor:
+    enabled: false
+    after_item: null          # null = halfway through
+    text: ""                  # your sponsor read; if empty a placeholder is inserted and storyboard stops
+
+  visuals:
+    channel_name: ""          # small text on the title card
+    board_title: null         # null = the video title
+    subtitle: "Ranked by what the research actually says"
+    drop_seconds: 0.6
+    font: null                # path to a .ttf, null = Arial / DejaVu
+    font_bold: null
+    background: "#15171e"
+    panel: "#22252f"
+    card: "#f3efe6"
+    card_text: "#16171c"
+    text: "#f3efe6"
+    muted: "#9aa0ad"
+    accent: "#ffd166"
+
+  # Any top-level setting can be changed for tier list videos only
+  overrides:
+    tts: {voice: af_heart, speed: 1.05}
+    storyboard: {words_per_scene: 30}
+    video: {crossfade: 0.25, burn_subtitles_long: false}
