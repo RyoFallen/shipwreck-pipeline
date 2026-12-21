@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import difflib
 
-from ..common import Project, log, read_json, write_json
+from ..common import Project, digest, log, read_json, write_json
 from ..storyboard import chunk_scenes
 from .script import SPONSOR_PLACEHOLDER
 
@@ -27,14 +27,16 @@ def match_item(section: str, names: list[str]) -> str | None:
 
 def run(project: Project, cfg: dict, variant: str = "long", force: bool = False) -> None:
     out = project.path("storyboard", f"{variant}.json")
-    if out.exists() and not force:
-        log(f"storyboard[{variant}]: zaten var, atlanıyor")
-        return
-    md = project.path("script", f"{variant}.md").read_text(encoding="utf-8")
+    script_p = project.path("script", f"{variant}.md")
+    md = script_p.read_text(encoding="utf-8")
     if SPONSOR_PLACEHOLDER in md:
         raise SystemExit("script/long.md içinde sponsor yer tutucusu duruyor. Metni yaz ya da "
                          "config'te tierlist.sponsor.enabled: false yap, sonra storyboard'u tekrar çalıştır.")
-    tiers = read_json(project.path("tiers", "tiers.json"))
+    tiers_p = project.path("tiers", "tiers.json")
+    tiers = read_json(tiers_p)
+    if tiers_p.stat().st_mtime > script_p.stat().st_mtime:
+        log(f"storyboard[{variant}]: UYARI tiers.json senaryodan yeni. Sıralamayı değiştirdiysen senaryo eski "
+            "sıralamayı anlatıyor olabilir: --from script --force ile yeniden yaz ya da elle düzelt.")
     research = read_json(project.path("research", "items.json"))
     papers = {i["name"]: i.get("papers", []) for i in research["items"]}
     entries = {e["name"]: e for e in tiers["items"]}
@@ -43,6 +45,10 @@ def run(project: Project, cfg: dict, variant: str = "long", force: bool = False)
     target = cfg["storyboard"]["words_per_scene"]
     if variant == "shorts":
         target = max(12, target // 2)
+    source = digest(md, tiers, papers, target)
+    if out.exists() and not force and read_json(out).get("source") == source:
+        log(f"storyboard[{variant}]: güncel, atlanıyor")
+        return
     chunks = chunk_scenes(md, target)
 
     # group consecutive chunks by section
@@ -98,5 +104,5 @@ def run(project: Project, cfg: dict, variant: str = "long", force: bool = False)
                        - {s["section"] for s in scenes if s.get("item")})
     if unmatched:
         log(f"storyboard[{variant}]: UYARI şu başlıklar bir maddeyle eşleşmedi: {', '.join(unmatched)}")
-    write_json(out, {"variant": variant, "format": "tierlist", "scenes": scenes})
+    write_json(out, {"variant": variant, "format": "tierlist", "source": source, "scenes": scenes})
     log(f"storyboard[{variant}]: {len(scenes)} sahne -> {out}")

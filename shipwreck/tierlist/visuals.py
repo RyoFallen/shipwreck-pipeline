@@ -12,7 +12,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from ..common import Project, log, read_json, resolve, write_json
+from ..common import Project, digest, log, read_json, resolve, write_json
+from ..images import read_stamps
 
 FONT_CANDIDATES = {
     True: ["C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/segoeuib.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
@@ -304,13 +305,21 @@ def run(project: Project, cfg: dict, variant: str = "long", force: bool = False,
     drop_s = float(vc.get("drop_seconds", 0.6))
     reveal = [e["name"] for e in sorted(tiers_doc["items"], key=lambda e: e.get("reveal", 0))]
 
-    todo = [s for s in sb["scenes"] if only is None or s["id"] in only]
+    stamps_p, stamps = read_stamps(project, variant)
+    look = {k: cfg["tierlist"].get(k) for k in ("visuals", "tiers", "unproven")}
+
+    def stamp(s: dict) -> str:
+        return digest(s, items.get(s.get("item")), tiers_doc, project.topic, look, W, H)
+
+    def current(s: dict) -> bool:
+        name = f"scene_{s['id']:03d}.png"
+        return stamps.get(name) == stamp(s) and (stamps_p.parent / name).exists()
+
+    todo = [s for s in sb["scenes"] if (s["id"] in only if only is not None else force or not current(s))]
     log(f"images[{variant}]: {len(todo)} sahne çiziliyor ({W}x{H})")
     for s in todo:
         out = project.path("images", variant, f"scene_{s['id']:03d}.png")
         anim_p = out.with_name(f"scene_{s['id']:03d}_anim.json")
-        if out.exists() and not force and only is None:
-            continue
         if anim_p.exists():
             anim_p.unlink()
         kind = s["kind"]
@@ -345,4 +354,6 @@ def run(project: Project, cfg: dict, variant: str = "long", force: bool = False,
         else:
             raise SystemExit(f"bilinmeyen sahne türü: {kind}")
         img.save(out)
+        stamps[out.name] = stamp(s)
+        write_json(stamps_p, stamps)
     log(f"images[{variant}]: tamam -> {Path(project.path('images', variant, 'x')).parent}")

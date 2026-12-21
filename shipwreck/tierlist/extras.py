@@ -4,7 +4,7 @@ from __future__ import annotations
 import shutil
 
 from ..common import Project, log, read_json
-from ..extras import fmt
+from ..extras import fmt, up_to_date
 from ..llm import LLM
 
 SYSTEM = ("You are a YouTube strategist for a science-based fitness channel. Titles are punchy but honest: "
@@ -32,13 +32,13 @@ def reference(p: dict) -> str:
 
 def run(project: Project, cfg: dict, force: bool = False) -> None:
     out = project.path("output", "youtube.md")
-    if out.exists() and not force:
-        log("extras: zaten var, atlanıyor")
+    timing_p, tiers_p = project.path("audio", "long", "timing.json"), project.path("tiers", "tiers.json")
+    if up_to_date(out, [timing_p, tiers_p], force):
         return
-    tiers = read_json(project.path("tiers", "tiers.json"))
+    tiers = read_json(tiers_p)
     research = read_json(project.path("research", "items.json"))
     sb = read_json(project.path("storyboard", "long.json"))
-    timing = read_json(project.path("audio", "long", "timing.json"))
+    timing = read_json(timing_p)
     script = project.path("script", "long.md").read_text(encoding="utf-8")
     order = tiers["tiers"] + [tiers["unproven"]]
     board = {lab: [e["name"] for e in tiers["items"] if e["tier"] == lab] for lab in order}

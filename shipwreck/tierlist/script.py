@@ -13,7 +13,8 @@ import json
 import re
 
 from ..common import Project, log, read_json
-from ..script import words
+from ..script import check_and_revise, write_script
+from .research import abstracts_block
 
 WRITER_SYSTEM = """You write narration for a research-backed fitness and nutrition YouTube channel.
 Voice: friendly, quick, plain English, a little dry humor. Like a smart friend who read the papers so
@@ -164,8 +165,7 @@ def run(project: Project, cfg: dict, force: bool = False) -> None:
         if sp.get("enabled"):
             text = insert_sponsor(text, sp.get("text") or SPONSOR_PLACEHOLDER,
                                   sp.get("after_item") or max(1, len(pairs) // 2))
-        long_p.write_text(text.strip() + "\n", encoding="utf-8")
-        log(f"script: {words(text)} kelime (~{words(text) / 150:.1f} dk)")
+        write_script(project, "long", text)
         missing = [e["name"] for e, _ in pairs if f"## {e['name']}".lower() not in text.lower()]
         if missing:
             log(f"script: UYARI başlığı eksik maddeler: {', '.join(missing)}. long.md'de başlıkları düzelt.")
@@ -179,29 +179,28 @@ def run(project: Project, cfg: dict, force: bool = False) -> None:
         text = llm.chat(WRITER_SYSTEM, SHORTS_PROMPT.format(
             words=sc.get("shorts_words", 140), topic=project.topic, name=e["name"], tier=e["tier"],
             item=json.dumps(item_payload(e, it), ensure_ascii=False, indent=1)))
-        if not text.lstrip().startswith("## "):
-            text = f"## {e['name']}\n\n{text}"
-        short_p.write_text(text.strip() + "\n", encoding="utf-8")
+        write_script(project, "shorts", with_heading(text, e["name"]))
 
-    review_p = project.path("script", "factcheck.md")
-    if force or not review_p.exists():
-        log("script: doğruluk kontrolü, özetlerle karşılaştırılıyor (LLM)")
-        sources = project.path("research", "sources.md").read_text(encoding="utf-8")
-        sources = sources[: tc.get("research", {}).get("max_factcheck_chars", 60000)]
-        decisions = json.dumps([{k: e.get(k) for k in ("name", "tier", "reason", "pmids")} for e, _ in pairs],
+    def check(script: str) -> str:
+        # The Shorts script covers one item, so it only needs that item's studies
+        heads = [h.strip().lower() for h in re.findall(r"(?m)^## (.+)$", script)]
+        covered = [(e, it) for e, it in pairs if [e["name"].lower()] == heads] or pairs
+        papers = {p["pmid"]: p for _, it in covered for p in it.get("papers", [])}
+        sources = abstracts_block(list(papers.values()), tc.get("research", {}).get("max_factcheck_chars", 60000))
+        decisions = json.dumps([{k: e.get(k) for k in ("name", "tier", "reason", "pmids")} for e, _ in covered],
                                ensure_ascii=False, indent=1)
-        script_text = long_p.read_text(encoding="utf-8") + "\n\n# SHORTS\n" + short_p.read_text(encoding="utf-8")
-        report = llm.chat(CHECK_SYSTEM, CHECK_PROMPT.format(tiers=decisions, sources=sources, script=script_text),
-                          temperature=0.1)
-        review_p.write_text("# Fact-check report\n\n" + report + "\n", encoding="utf-8")
-        log(f"script: rapor -> {review_p}")
+        return llm.chat(CHECK_SYSTEM, CHECK_PROMPT.format(tiers=decisions, sources=sources, script=script),
+                        temperature=0.1)
 
-    draft_p = project.path("script", "long_draft.md")
-    report = review_p.read_text(encoding="utf-8")
-    if sc.get("auto_revise", True) and not draft_p.exists() and "no issues found" not in report.lower():
-        log("script: rapordaki düzeltmeler senaryoya uygulanıyor (LLM)")
-        original = long_p.read_text(encoding="utf-8")
-        revised = llm.chat(WRITER_SYSTEM, REVISE_PROMPT.format(report=report, script=original), temperature=0.3)
-        draft_p.write_text(original, encoding="utf-8")
-        long_p.write_text(revised.strip() + "\n", encoding="utf-8")
-        log(f"script: düzeltilmiş senaryo -> {long_p} (ilk hali: {draft_p.name}). Shorts'u elle kontrol et.")
+    def revise(script: str, report: str) -> str:
+        text = llm.chat(WRITER_SYSTEM, REVISE_PROMPT.format(report=report, script=script), temperature=0.3)
+        first = script.lstrip().splitlines()[0]
+        return with_heading(text, first.lstrip("# ")) if first.startswith("## ") else text
+
+    for name in ("long", "shorts"):
+        check_and_revise(project, cfg, name, check, revise)
+
+
+def with_heading(text: str, heading: str) -> str:
+    """The storyboard needs a section heading to know which item is being discussed."""
+    return text if text.lstrip().startswith("## ") else f"## {heading}\n\n{text}"

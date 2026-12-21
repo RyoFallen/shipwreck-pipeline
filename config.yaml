@@ -46,10 +46,14 @@ tts:
 images:
   # engine: sdcpp (stable-diffusion.cpp, Vulkan) ya da placeholder (test için düz renkli kartlar)
   engine: sdcpp
-  sd_binary: tools/sd/sd.exe
+  sd_binary: tools/sd/sd-cli.exe   # eski sürümlerde adı sd.exe
   # SDXL varsayılanı. Z-Image ya da başka model için args'ı değiştir (README'ye bak).
-  args: ["-m", "models/sd/sdxl.safetensors", "--steps", "25", "--cfg-scale", "6",
+  # --vae: SDXL'in kendi VAE'si siyah görsel üretebiliyor, düzeltilmiş sürümü kullanılıyor.
+  # --auto-fit off: otomatik bellek yöneticisi RX 7600'de "RAM capacity exceeded" hatası verdi.
+  args: ["-m", "models/sd/sdxl.safetensors", "--vae", "models/sd/sdxl_vae.safetensors",
+         "--auto-fit", "off", "--steps", "25", "--cfg-scale", "6",
          "--sampling-method", "dpm++2m", "--vae-tiling"]
+  # env: {GGML_VK_VISIBLE_DEVICES: "0"}   # birden fazla GPU varsa (örn. dahili GPU) sadece ilkini kullan
   long:   {width: 1344, height: 768}
   shorts: {width: 768, height: 1344}
   seed: 42
