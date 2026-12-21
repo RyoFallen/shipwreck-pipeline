@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+from . import images
 from .common import Project, log, read_json, split_sentences, write_json
 from .llm import LLM
 from .script import narration_paragraphs
@@ -48,21 +49,40 @@ def chunk_scenes(md: str, target_words: int) -> list[dict]:
 
 def run(project: Project, cfg: dict, variant: str = "long", force: bool = False) -> None:
     out = project.path("storyboard", f"{variant}.json")
-    if out.exists() and not force:
-        log(f"storyboard[{variant}]: zaten var, atlanıyor")
-        return
     sb = cfg["storyboard"]
     md = project.path("script", f"{variant}.md").read_text(encoding="utf-8")
     target = sb["words_per_scene"] if variant == "long" else max(12, sb["words_per_scene"] // 2)
     scenes = chunk_scenes(md, target)
+    old = read_json(out) if out.exists() else None
+    if old and not force and [s["text"] for s in old["scenes"]] == [s["text"] for s in scenes]:
+        log(f"storyboard[{variant}]: güncel, atlanıyor")
+        return
+    if old:
+        images.adopt(project, cfg, variant, old)  # so existing images can still be matched to their scenes
+    base_seed = cfg["images"].get("seed", 42)
+    for s in scenes:
+        s["seed"] = base_seed + s["id"]
+    style = {"style": sb["style"], "negative": sb["negative"]}
+    if old and not force:
+        # The script was edited: keep prompts (and so images) of scenes whose text did not change
+        log(f"storyboard[{variant}]: senaryo değişmiş, değişen sahneler yenileniyor")
+        style = {k: old[k] for k in style}
+        same: dict[str, list[dict]] = {}
+        for o in old["scenes"]:
+            same.setdefault(o["text"], []).append(o)
+        for s in scenes:
+            if same.get(s["text"]):
+                o = same[s["text"]].pop(0)
+                s.update(prompt=o["prompt"], motion=o.get("motion"), seed=images.scene_seed(o, cfg))
+    todo = [s for s in scenes if "prompt" not in s]
     facts = read_json(project.path("research", "facts.json"))
     bible = json.dumps({"ship_name": facts.get("ship_name"), **(facts.get("visual_bible") or {})},
                        ensure_ascii=False, indent=1)
     llm = LLM(cfg)
-    log(f"storyboard[{variant}]: {len(scenes)} sahne için görsel promptları yazılıyor (LLM)")
+    log(f"storyboard[{variant}]: {len(todo)}/{len(scenes)} sahne için görsel promptları yazılıyor (LLM)")
     batch = 8
-    for start in range(0, len(scenes), batch):
-        part = scenes[start:start + batch]
+    for start in range(0, len(todo), batch):
+        part = todo[start:start + batch]
         listing = "\n".join(f"[{s['id']}] ({s['section']}) {s['text']}" for s in part)
         try:
             res = llm.chat_json(SYSTEM, PROMPT.format(bible=bible, scenes=listing), temperature=0.6)
@@ -74,5 +94,5 @@ def run(project: Project, cfg: dict, variant: str = "long", force: bool = False)
             r = by_id.get(s["id"], {})
             s["prompt"] = r.get("prompt") or s["text"][:300]
             s["motion"] = r.get("motion") if r.get("motion") in MOTIONS else MOTIONS[s["id"] % 4]
-    write_json(out, {"variant": variant, "style": sb["style"], "negative": sb["negative"], "scenes": scenes})
+    write_json(out, {"variant": variant, **style, "scenes": scenes})
     log(f"storyboard[{variant}]: tamam -> {out}  (promptları elle düzenleyebilirsin)")

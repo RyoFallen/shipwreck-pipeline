@@ -28,12 +28,17 @@ def fmt(t: float) -> str:
 
 def run(project: Project, cfg: dict, force: bool = False) -> None:
     out = project.path("output", "youtube.md")
+    timing_p = project.path("audio", "long", "timing.json")
     if out.exists() and not force:
-        log("extras: zaten var, atlanıyor")
-        return
+        if out.stat().st_mtime >= timing_p.stat().st_mtime:
+            log("extras: güncel, atlanıyor")
+            return
+        # The narration changed, so the chapter times are wrong. Keep the old text in case it was edited.
+        shutil.copy(out, out.with_name("youtube_previous.md"))
+        log("extras: seslendirme değişmiş, yenileniyor (eskisi: youtube_previous.md)")
     facts = read_json(project.path("research", "facts.json"))
     sb = read_json(project.path("storyboard", "long.json"))
-    timing = read_json(project.path("audio", "long", "timing.json"))
+    timing = read_json(timing_p)
     script = project.path("script", "long.md").read_text(encoding="utf-8")
     scene_list = "; ".join(f"[{s['id']}] {s['prompt'][:80]}" for s in sb["scenes"])
     log("extras: başlık, açıklama ve etiketler (LLM)")
