@@ -58,11 +58,12 @@ Download into the `models\kokoro\` folder:
 
 ### 4. stable-diffusion.cpp (Vulkan)
 1. Download the **`win-vulkan-x64`** zip of the latest release from https://github.com/leejet/stable-diffusion.cpp/releases.
-2. Extract it into the `tools\sd\` folder. The executable inside may be named `sd.exe` or `sd-cli.exe`; set the `images.sd_binary` line in `config.yaml` to match.
+2. Extract it into the `tools\sd\` folder. The executable is `sd-cli.exe` in current releases; if yours is named `sd.exe`, change the `images.sd_binary` line in `config.yaml`.
 
 ### 5. Image model
 To start, SDXL (fits comfortably in 8 GB, OpenRAIL++ license that allows commercial use):
 - Download `sd_xl_base_1.0.safetensors` from the `stabilityai/stable-diffusion-xl-base-1.0` page on Hugging Face and save it as `models\sd\sdxl.safetensors`.
+- Download [`sdxl_vae.safetensors`](https://huggingface.co/madebyollin/sdxl-vae-fp16-fix/resolve/main/sdxl_vae.safetensors) (335 MB) into the same folder, keeping its name. SDXL's built-in VAE can produce black images; this fixed version avoids that.
 - For a more consistent line/flat style, SDXL-based illustration models from Civitai also work. **Check that their license allows commercial use.**
 
 To try **Z-Image Turbo** (higher quality, Apache 2.0), download its GGUF version and change the `images.args` line following the example in sd.cpp's `docs/z_image.md`. Example (flag names may change between versions):
@@ -71,6 +72,10 @@ args: ["--diffusion-model", "models/sd/z_image_turbo-Q4_K.gguf", "--vae", "model
        "--llm", "models/sd/Qwen3-4B-Q4_K_M.gguf", "--cfg-scale", "1.0", "--steps", "8",
        "--diffusion-fa", "--offload-to-cpu"]
 ```
+
+If image generation fails:
+- `RAM weight capacity exceeded`: keep `--auto-fit off` in `images.args` (it is there by default).
+- Two GPUs are listed (for example the one built into the CPU): uncomment the `images.env` line in `config.yaml` to use only the first.
 
 ---
 
@@ -85,7 +90,7 @@ python -m shipwreck run "SS Andrea Doria" --until script
 Under `projects\ss-andrea-doria\script\`:
 - `long.md`: long-form video script (you can edit it)
 - `shorts.md`: Shorts script
-- `factcheck.md`: list of claims that don't match the sources. **Always read it**; local models make mistakes.
+- `factcheck.md`, `factcheck_shorts.md`: claims in each script that don't match the sources. The fixes are applied automatically (the first versions are kept as `long_draft.md` and `shorts_draft.md`), but **always read them**; models make mistakes.
 
 ```powershell
 # 2) Build the storyboard and review the prompts
@@ -104,20 +109,22 @@ Outputs go to `projects\ss-andrea-doria\output\`:
 
 ### Common commands
 ```powershell
-# Regenerate images for scenes you don't like (then re-run assemble)
-python -m shipwreck step images "SS Andrea Doria" --variant long --scenes 3 7 --force
+# Get a different picture for scenes you don't like (then re-run assemble)
+python -m shipwreck step images "SS Andrea Doria" --variant long --scenes 3 7
 python -m shipwreck step assemble "SS Andrea Doria" --variant long
 
 # Produce only the long-form video
 python -m shipwreck run "SS Andrea Doria" --variant long
 
-# After editing the script, regenerate voice and everything after it
-python -m shipwreck run "SS Andrea Doria" --from storyboard --force
+# After editing the script, update everything that depends on it
+python -m shipwreck run "SS Andrea Doria" --from storyboard
 ```
-Each step writes its output to a file and is skipped if that file already exists; `--force` regenerates it.
+Each step is skipped if its output is still up to date. After an edit, only what changed is redone: scenes whose text stayed the same keep their prompt and image, and editing a prompt in the storyboard regenerates just that image. `--force` redoes a step from scratch, including every image.
+
+Changing `storyboard.style` or `images.args` (for example a new model) does not redo finished images on its own, because that can take hours. Run `--from storyboard --force` for a new style, or `--from images --force` for a new model.
 
 ### Quick test without a GPU
-Set `images.engine: placeholder` in `config.yaml` to use simple test cards instead of generated images. That way you can test the voice and editing chain in a few minutes.
+Set `images.engine: placeholder` in `config.yaml` to use simple test cards instead of generated images. That way you can test the voice and editing chain in a few minutes. Switch back to `sdcpp` and run again to replace the cards with real images. (Test cards made before this check existed are not recognised; use `--force` once for those projects.)
 
 ---
 
@@ -133,7 +140,7 @@ Set `images.engine: placeholder` in `config.yaml` to use simple test cards inste
 ```
 projects/<topic>/
   research/   facts.json, sources.md
-  script/     long.md, shorts.md, factcheck.md
+  script/     long.md, shorts.md, factcheck.md, factcheck_shorts.md
   storyboard/ long.json, shorts.json
   audio/      per-scene wavs, narration.wav, timing.json
   images/     scene images
@@ -141,6 +148,13 @@ projects/<topic>/
   build/      intermediate clips
   output/     final videos, youtube.md, thumbnail_base.png
 ```
+
+## Tests
+```powershell
+pip install pytest
+python -m pytest tests
+```
+The tests use a fake LLM, silent narration and test cards, so they need FFmpeg but no GPU, models or internet.
 
 ## Known limitations / next steps
 - The same ship is not guaranteed to look identical across scenes (style and a "visual bible" keep it close). A reference-image editing model could be added later.

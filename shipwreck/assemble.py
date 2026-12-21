@@ -1,11 +1,12 @@
 """Step 7: build the final video with FFmpeg (Ken Burns, crossfades, music, subtitles)."""
 from __future__ import annotations
 
+import hashlib
 import shutil
 import subprocess
 from functools import lru_cache
 
-from .common import Project, log, read_json, resolve
+from .common import Project, digest, log, read_json, resolve, write_json
 
 
 def ffmpeg(*args: str, cwd=None) -> None:
@@ -64,8 +65,10 @@ def run(project: Project, cfg: dict, variant: str = "long", force: bool = False)
     motions = {s["id"]: s.get("motion", "zoom_in") for s in sb["scenes"]}
     scenes = timing["scenes"]
 
-    # 1) per-scene clips (cached; delete a clip or its image changes to re-render)
+    # 1) per-scene clips (cached; re-rendered when the image, length, motion or video settings change)
     clips = []
+    stamps_p = project.path("build", variant, "stamps.json")
+    stamps = read_json(stamps_p) if stamps_p.exists() else {}
     log(f"assemble[{variant}]: {len(scenes)} sahne klibi hazırlanıyor")
     for i, sc in enumerate(scenes):
         img = project.path("images", variant, f"scene_{sc['id']:03d}.png")
@@ -73,8 +76,14 @@ def run(project: Project, cfg: dict, variant: str = "long", force: bool = False)
             raise SystemExit(f"Görsel eksik: {img}. Önce images adımını çalıştır.")
         clip = project.path("build", variant, f"clip_{sc['id']:03d}.mp4")
         length = sc["duration"] + (cf if i < len(scenes) - 1 else 0)
-        if force or not clip.exists() or clip.stat().st_mtime < img.stat().st_mtime:
-            scene_clip(img, clip, length, motions.get(sc["id"], "zoom_in"), W, H, fps, zoom)
+        motion = motions.get(sc["id"], "zoom_in")
+        stamp = digest(hashlib.sha256(img.read_bytes()).hexdigest(), round(length, 3), motion, W, H, fps, zoom)
+        if force or not clip.exists() or stamps.get(clip.name) != stamp:
+            tmp = clip.with_name(f"tmp_{clip.name}")  # an interrupted render must not be reused
+            scene_clip(img, tmp, length, motion, W, H, fps, zoom)
+            tmp.replace(clip)
+            stamps[clip.name] = stamp
+            write_json(stamps_p, stamps)
         clips.append(clip)
 
     # 2) crossfade chain

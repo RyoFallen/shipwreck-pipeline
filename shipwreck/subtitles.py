@@ -29,10 +29,11 @@ def chunks(text: str, start: float, end: float, max_words: int):
 
 def run(project: Project, cfg: dict, variant: str = "long", force: bool = False) -> None:
     out = project.path("subtitles", f"{variant}.srt")
-    if out.exists() and not force:
-        log(f"subtitles[{variant}]: zaten var, atlanıyor")
+    timing_p = project.path("audio", variant, "timing.json")
+    if out.exists() and not force and out.stat().st_mtime >= timing_p.stat().st_mtime:
+        log(f"subtitles[{variant}]: güncel, atlanıyor")
         return
-    timing = read_json(project.path("audio", variant, "timing.json"))
+    timing = read_json(timing_p)
     max_words = 9 if variant == "long" else 4
     lines, n = [], 1
     for sc in timing["scenes"]:

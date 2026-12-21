@@ -62,11 +62,18 @@ def make_engine(tc: dict):
 
 def run(project: Project, cfg: dict, variant: str = "long", force: bool = False) -> None:
     timing_p = project.path("audio", variant, "timing.json")
-    if timing_p.exists() and not force:
-        log(f"tts[{variant}]: zaten var, atlanıyor")
-        return
     tc = cfg["tts"]
     sb = read_json(project.path("storyboard", f"{variant}.json"))
+    settings = {k: tc.get(k) for k in ("engine", "voice", "speed", "sentence_pause", "scene_pause")}
+    if timing_p.exists() and not force:
+        old = read_json(timing_p)
+        spoken = [(s["id"], [x["text"] for x in s["sentences"]]) for s in old["scenes"]]
+        # timing files from before settings were stored only have the text to compare
+        if (spoken == [(s["id"], split_sentences(s["text"])) for s in sb["scenes"]]
+                and old.get("settings", settings) == settings):
+            log(f"tts[{variant}]: güncel, atlanıyor")
+            return
+        log(f"tts[{variant}]: metin ya da ses ayarları değişmiş, yeniden seslendiriliyor")
     eng = make_engine(tc)
     sp, scp = tc.get("sentence_pause", 0.35), tc.get("scene_pause", 0.6)
     all_audio, t, sr = [], 0.0, None
@@ -92,5 +99,5 @@ def run(project: Project, cfg: dict, variant: str = "long", force: bool = False)
     peak = float(np.max(np.abs(full))) or 1.0
     full = full * min(1.0, 0.9 / peak)
     sf.write(project.path("audio", variant, "narration.wav"), full, sr)
-    write_json(timing_p, {"sample_rate": sr, "total": round(t, 3), "scenes": scenes_out})
+    write_json(timing_p, {"settings": settings, "sample_rate": sr, "total": round(t, 3), "scenes": scenes_out})
     log(f"tts[{variant}]: tamam, toplam {t / 60:.1f} dk")
