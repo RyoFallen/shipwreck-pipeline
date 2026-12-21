@@ -1,11 +1,12 @@
 """Step 7: build the final video with FFmpeg (Ken Burns, crossfades, music, subtitles)."""
 from __future__ import annotations
 
+import hashlib
 import shutil
 import subprocess
 from functools import lru_cache
 
-from .common import Project, log, read_json, resolve
+from .common import Project, digest, log, read_json, resolve, write_json
 
 
 def ffmpeg(*args: str, cwd=None) -> None:
@@ -41,7 +42,23 @@ def motion_expr(motion: str, zoom: float, n: int) -> tuple[str, str, str]:
         return f"{zoom}", f"(iw-iw/zoom)*{p}", cy
     if motion == "pan_left":
         return f"{zoom}", f"(iw-iw/zoom)*(1-{p})", cy
+    if motion == "static":
+        return "1", "0", "0"
     return f"1+({zoom}-1)*{p}", cx, cy  # zoom_in
+
+
+def anim_clip(spec: dict, folder, out, length: float, W: int, H: int, fps: int) -> None:
+    """A card overlay sliding into place over a still base image (tier list 'drop' scenes)."""
+    n = max(1, round(length * fps))
+    d = max(0.05, float(spec.get("duration", 0.6)))
+    x, y, y0 = int(spec["x"]), int(spec["y"]), int(spec.get("y0", -200))
+    ease = f"{y0}+({y}-({y0}))*(1-pow(1-min(t/{d},1),3))"
+    fc = (f"[0:v]scale={W}:{H},setsar=1[b];"
+          f"[b][1:v]overlay=x={x}:y='{ease}':eval=frame,format=yuv420p[v]")
+    ffmpeg("-loop", "1", "-framerate", str(fps), "-i", str(folder / spec["base"]),
+           "-loop", "1", "-framerate", str(fps), "-i", str(folder / spec["overlay"]),
+           "-filter_complex", fc, "-map", "[v]", "-frames:v", str(n), "-c:v", "libx264", "-preset", "veryfast",
+           "-crf", "16", "-r", str(fps), str(out))
 
 
 def scene_clip(img, out, length: float, motion: str, W: int, H: int, fps: int, zoom: float) -> None:
@@ -62,10 +79,13 @@ def run(project: Project, cfg: dict, variant: str = "long", force: bool = False)
     sb = read_json(project.path("storyboard", f"{variant}.json"))
     timing = read_json(project.path("audio", variant, "timing.json"))
     motions = {s["id"]: s.get("motion", "zoom_in") for s in sb["scenes"]}
+    zooms = {s["id"]: float(s.get("zoom", zoom)) for s in sb["scenes"]}
     scenes = timing["scenes"]
 
-    # 1) per-scene clips (cached; delete a clip or its image changes to re-render)
+    # 1) per-scene clips (cached; re-rendered when the image, length, motion or video settings change)
     clips = []
+    stamps_p = project.path("build", variant, "stamps.json")
+    stamps = read_json(stamps_p) if stamps_p.exists() else {}
     log(f"assemble[{variant}]: {len(scenes)} sahne klibi hazırlanıyor")
     for i, sc in enumerate(scenes):
         img = project.path("images", variant, f"scene_{sc['id']:03d}.png")
@@ -73,8 +93,21 @@ def run(project: Project, cfg: dict, variant: str = "long", force: bool = False)
             raise SystemExit(f"Görsel eksik: {img}. Önce images adımını çalıştır.")
         clip = project.path("build", variant, f"clip_{sc['id']:03d}.mp4")
         length = sc["duration"] + (cf if i < len(scenes) - 1 else 0)
-        if force or not clip.exists() or clip.stat().st_mtime < img.stat().st_mtime:
-            scene_clip(img, clip, length, motions.get(sc["id"], "zoom_in"), W, H, fps, zoom)
+        motion, z = motions.get(sc["id"], "zoom_in"), zooms.get(sc["id"], zoom)
+        anim_p = img.with_name(f"scene_{sc['id']:03d}_anim.json")
+        anim = read_json(anim_p) if anim_p.exists() else None
+        files = [img, *([img.with_name(anim["base"]), img.with_name(anim["overlay"])] if anim else [])]
+        stamp = digest([hashlib.sha256(f.read_bytes()).hexdigest() for f in files], anim,
+                       round(length, 3), motion, W, H, fps, z)
+        if force or not clip.exists() or stamps.get(clip.name) != stamp:
+            tmp = clip.with_name(f"tmp_{clip.name}")  # an interrupted render must not be reused
+            if anim:
+                anim_clip(anim, img.parent, tmp, length, W, H, fps)
+            else:
+                scene_clip(img, tmp, length, motion, W, H, fps, z)
+            tmp.replace(clip)
+            stamps[clip.name] = stamp
+            write_json(stamps_p, stamps)
         clips.append(clip)
 
     # 2) crossfade chain

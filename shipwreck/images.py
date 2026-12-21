@@ -8,7 +8,7 @@ import time
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .common import ROOT, Project, log, read_json, resolve
+from .common import ROOT, Project, digest, log, read_json, resolve, write_json
 
 
 def placeholder(path, w, h, idx, prompt):
@@ -55,23 +55,82 @@ def sdcpp(path, w, h, prompt, negative, seed, ic):
         raise RuntimeError(f"sd.cpp hata verdi:\n{res.stderr[-2000:]}")
 
 
+def scene_seed(scene: dict, cfg: dict) -> int:
+    return scene.get("seed", cfg["images"].get("seed", 42) + scene["id"])
+
+
+def fingerprint(scene: dict, sb: dict, cfg: dict, variant: str) -> str:
+    """What the image was made from. images.args is left out on purpose: changing a speed or memory flag
+    must not throw away hours of rendering (use --force after switching models)."""
+    ic = cfg["images"]
+    engine = ic.get("engine", "sdcpp")
+    return digest(engine, ic[variant], scene["prompt"], sb["style"], sb["negative"], scene_seed(scene, cfg),
+                  scene["id"] if engine == "placeholder" else None)
+
+
+def _name(scene: dict) -> str:
+    return f"scene_{scene['id']:03d}.png"
+
+
+def read_stamps(project: Project, variant: str):
+    p = project.path("images", variant, "stamps.json")
+    return p, (read_json(p) if p.exists() else {})
+
+
+def adopt(project: Project, cfg: dict, variant: str, sb: dict) -> None:
+    """Images from before fingerprints existed are taken as matching their current scene."""
+    p, stamps = read_stamps(project, variant)
+    new = {_name(s): fingerprint(s, sb, cfg, variant) for s in sb["scenes"]
+           if _name(s) not in stamps and (p.parent / _name(s)).exists()}
+    if new:
+        write_json(p, {**stamps, **new})
+
+
+def _move_reusable(folder, stamps: dict, want: dict) -> None:
+    """After a script edit scenes are renumbered; give finished images their new number."""
+    have = {d: f for f, d in stamps.items() if (folder / f).exists()}
+    moves = {f: have[d] for f, d in want.items() if d in have and stamps.get(f) != d}
+    data = {f: (folder / src).read_bytes() for f, src in moves.items()}  # read all first: moves can overlap
+    for f, content in data.items():
+        (folder / f).write_bytes(content)
+        stamps[f] = want[f]
+
+
 def run(project: Project, cfg: dict, variant: str = "long", force: bool = False,
         only: list[int] | None = None) -> None:
     ic = cfg["images"]
-    sb = read_json(project.path("storyboard", f"{variant}.json"))
+    sb_p = project.path("storyboard", f"{variant}.json")
+    sb = read_json(sb_p)
+    adopt(project, cfg, variant, sb)
+    stamps_p, stamps = read_stamps(project, variant)
     size = ic["long"] if variant == "long" else ic["shorts"]
     w, h = size["width"], size["height"]
     engine = ic.get("engine", "sdcpp")
-    todo = [s for s in sb["scenes"] if only is None or s["id"] in only]
+    if only is None and not force:
+        want = {_name(s): fingerprint(s, sb, cfg, variant) for s in sb["scenes"]}
+        _move_reusable(stamps_p.parent, stamps, want)
+        write_json(stamps_p, stamps)
+        todo = [s for s in sb["scenes"]
+                if stamps.get(_name(s)) != want[_name(s)] or not (stamps_p.parent / _name(s)).exists()]
+    else:
+        todo = [s for s in sb["scenes"] if only is None or s["id"] in only]
     log(f"images[{variant}]: {len(todo)} görsel ({engine}, {w}x{h})")
     for n, s in enumerate(todo, 1):
-        out = project.path("images", variant, f"scene_{s['id']:03d}.png")
-        if out.exists() and not force and only is None:
-            continue
+        out = project.path("images", variant, _name(s))
+        seed = scene_seed(s, cfg)
+        if only is not None and out.exists() and stamps.get(out.name) == fingerprint(s, sb, cfg, variant):
+            seed += 1000  # same prompt and same seed would only give the same picture again
+        tmp = out.with_name(f"tmp_{out.name}")  # an interrupted run must not leave a half-written scene
         prompt = f"{s['prompt']}, {sb['style']}"
         t0 = time.time()
         if engine == "placeholder":
-            placeholder(out, w, h, s["id"], s["prompt"])
+            placeholder(tmp, w, h, s["id"], s["prompt"])
         else:
-            sdcpp(out, w, h, prompt, sb["negative"], ic.get("seed", 42) + s["id"], ic)
+            sdcpp(tmp, w, h, prompt, sb["negative"], seed, ic)
+        tmp.replace(out)
+        if s.get("seed") != seed:
+            s["seed"] = seed
+            write_json(sb_p, sb)
+        stamps[out.name] = fingerprint(s, sb, cfg, variant)
+        write_json(stamps_p, stamps)
         log(f"images[{variant}]: {n}/{len(todo)} sahne {s['id']} ({time.time() - t0:.0f} sn)")

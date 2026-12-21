@@ -26,14 +26,26 @@ def fmt(t: float) -> str:
     return f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
 
 
+def up_to_date(out, inputs: list, force: bool) -> bool:
+    """False if youtube.md has to be written. An outdated one is kept, in case it was edited."""
+    if force or not out.exists():
+        return False
+    if all(out.stat().st_mtime >= p.stat().st_mtime for p in inputs):
+        log("extras: güncel, atlanıyor")
+        return True
+    shutil.copy(out, out.with_name("youtube_previous.md"))
+    log("extras: video değişmiş, yenileniyor (eskisi: youtube_previous.md)")
+    return False
+
+
 def run(project: Project, cfg: dict, force: bool = False) -> None:
     out = project.path("output", "youtube.md")
-    if out.exists() and not force:
-        log("extras: zaten var, atlanıyor")
+    timing_p = project.path("audio", "long", "timing.json")
+    if up_to_date(out, [timing_p], force):
         return
     facts = read_json(project.path("research", "facts.json"))
     sb = read_json(project.path("storyboard", "long.json"))
-    timing = read_json(project.path("audio", "long", "timing.json"))
+    timing = read_json(timing_p)
     script = project.path("script", "long.md").read_text(encoding="utf-8")
     scene_list = "; ".join(f"[{s['id']}] {s['prompt'][:80]}" for s in sb["scenes"])
     log("extras: başlık, açıklama ve etiketler (LLM)")

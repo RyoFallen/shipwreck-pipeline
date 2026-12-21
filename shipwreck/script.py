@@ -69,48 +69,64 @@ def words(text: str) -> int:
     return len(re.findall(r"\b\w+\b", text))
 
 
+REVIEWS = {"long": "factcheck", "shorts": "factcheck_shorts"}
+
+
+def write_script(project: Project, name: str, text: str) -> None:
+    """Save a newly written script. The old report and draft belong to the old script; left in place
+    they would block the correction of the new one."""
+    project.path("script", f"{REVIEWS[name]}.md").unlink(missing_ok=True)
+    project.path("script", f"{name}_draft.md").unlink(missing_ok=True)
+    project.path("script", f"{name}.md").write_text(text.strip() + "\n", encoding="utf-8")
+    log(f"script[{name}]: {words(text)} kelime (~{words(text) / 150:.1f} dk)")
+
+
+def check_and_revise(project: Project, cfg: dict, name: str, check, revise) -> None:
+    """Fact-check script/<name>.md and apply the fixes. Skips what is already done.
+    check(script) returns the report, revise(script, report) the corrected script."""
+    script_p = project.path("script", f"{name}.md")
+    review_p = project.path("script", f"{REVIEWS[name]}.md")
+    draft_p = project.path("script", f"{name}_draft.md")
+    if not review_p.exists():
+        log(f"script[{name}]: doğruluk kontrolü (LLM)")
+        report = check(script_p.read_text(encoding="utf-8"))
+        review_p.write_text("# Fact-check report\n\n" + report + "\n", encoding="utf-8")
+        log(f"script[{name}]: rapor -> {review_p}")
+
+    report = review_p.read_text(encoding="utf-8")
+    if cfg["script"].get("auto_revise", True) and not draft_p.exists() and "no issues found" not in report.lower():
+        log(f"script[{name}]: rapordaki düzeltmeler senaryoya uygulanıyor (LLM)")
+        original = script_p.read_text(encoding="utf-8")
+        revised = revise(original, report)
+        draft_p.write_text(original, encoding="utf-8")
+        script_p.write_text(revised.strip() + "\n", encoding="utf-8")
+        log(f"script[{name}]: düzeltilmiş senaryo -> {script_p} (ilk hali: {draft_p.name})")
+
+
 def run(project: Project, cfg: dict, force: bool = False) -> None:
     facts = read_json(project.path("research", "facts.json"))
     facts_s = json.dumps({k: v for k, v in facts.items() if k != "visual_bible"}, ensure_ascii=False, indent=1)
     sc = cfg["script"]
     llm = LLM(cfg)
+    prompts = {
+        "long": LONG_PROMPT.format(topic=project.topic, facts=facts_s, min_w=sc["min_words"], max_w=sc["max_words"]),
+        "shorts": SHORTS_PROMPT.format(topic=project.topic, facts=facts_s, words=sc["shorts_words"]),
+    }
 
-    long_p = project.path("script", "long.md")
-    if force or not long_p.exists():
-        log("script: uzun senaryo yazılıyor (LLM)")
-        text = llm.chat(WRITER_SYSTEM, LONG_PROMPT.format(
-            topic=project.topic, facts=facts_s, min_w=sc["min_words"], max_w=sc["max_words"]))
-        long_p.write_text(text.strip() + "\n", encoding="utf-8")
-        log(f"script: {words(text)} kelime (~{words(text) / 150:.1f} dk)")
-    else:
-        log("script: uzun senaryo zaten var, atlanıyor")
-
-    short_p = project.path("script", "shorts.md")
-    if force or not short_p.exists():
-        log("script: shorts senaryosu yazılıyor (LLM)")
-        text = llm.chat(WRITER_SYSTEM, SHORTS_PROMPT.format(
-            topic=project.topic, facts=facts_s, words=sc["shorts_words"]))
-        short_p.write_text(text.strip() + "\n", encoding="utf-8")
-
-    review_p = project.path("script", "factcheck.md")
-    if force or not review_p.exists():
-        log("script: doğruluk kontrolü (LLM)")
+    def check(script: str) -> str:
         sources = project.path("research", "sources.md").read_text(encoding="utf-8")
-        sources = sources[: cfg["research"].get("max_source_chars", 40000)]
-        report = llm.chat(CHECK_SYSTEM, CHECK_PROMPT.format(
-            sources=sources, script=long_p.read_text(encoding="utf-8")), temperature=0.1)
-        review_p.write_text("# Fact-check report\n\n" + report + "\n", encoding="utf-8")
-        log(f"script: rapor -> {review_p}")
+        return llm.chat(CHECK_SYSTEM, CHECK_PROMPT.format(sources=sources, script=script), temperature=0.1)
 
-    draft_p = project.path("script", "long_draft.md")
-    report = review_p.read_text(encoding="utf-8")
-    if cfg["script"].get("auto_revise", True) and not draft_p.exists() and "no issues found" not in report.lower():
-        log("script: rapordaki düzeltmeler senaryoya uygulanıyor (LLM)")
-        original = long_p.read_text(encoding="utf-8")
-        revised = llm.chat(WRITER_SYSTEM, REVISE_PROMPT.format(report=report, script=original), temperature=0.3)
-        draft_p.write_text(original, encoding="utf-8")
-        long_p.write_text(revised.strip() + "\n", encoding="utf-8")
-        log(f"script: düzeltilmiş senaryo -> {long_p} (ilk hali: {draft_p.name})")
+    def revise(script: str, report: str) -> str:
+        return llm.chat(WRITER_SYSTEM, REVISE_PROMPT.format(report=report, script=script), temperature=0.3)
+
+    for name, prompt in prompts.items():
+        if force or not project.path("script", f"{name}.md").exists():
+            log(f"script[{name}]: senaryo yazılıyor (LLM)")
+            write_script(project, name, llm.chat(WRITER_SYSTEM, prompt))
+        else:
+            log(f"script[{name}]: zaten var, atlanıyor")
+        check_and_revise(project, cfg, name, check, revise)
 
 
 def narration_paragraphs(md: str) -> list[tuple[str, str]]:
